@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Estructuras Cristalinas</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- p5.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        
+        .font-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* Custom range slider styling */
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #4f46e5;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 2px rgba(0,0,0,0.2);
+        }
+
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e2e8f0;
+            border-radius: 2px;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+
+        @keyframes pulse-soft {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .animate-pulse-soft {
+            animation: pulse-soft 2s infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 overflow-hidden">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- Types & Constants ---
+        const LatticeType = {
+            BCC: 'BCC',
+            FCC: 'FCC',
+            HCP: 'HCP'
+        };
+
+        // --- Helper Functions ---
+        const getBCCAtoms = () => {
+            const atoms = [];
+            for (let x = 0; x <= 1; x++) {
+                for (let y = 0; y <= 1; y++) {
+                    for (let z = 0; z <= 1; z++) {
+                        atoms.push({ x, y, z });
+                    }
+                }
+            }
+            atoms.push({ x: 0.5, y: 0.5, z: 0.5, color: '#ef4444' });
+            return atoms;
+        };
+
+        const getFCCAtoms = () => {
+            const atoms = [];
+            for (let x = 0; x <= 1; x++) {
+                for (let y = 0; y <= 1; y++) {
+                    for (let z = 0; z <= 1; z++) {
+                        atoms.push({ x, y, z });
+                    }
+                }
+            }
+            atoms.push({ x: 0.5, y: 0.5, z: 0, color: '#3b82f6' });
+            atoms.push({ x: 0.5, y: 0.5, z: 1, color: '#3b82f6' });
+            atoms.push({ x: 0.5, y: 0, z: 0.5, color: '#3b82f6' });
+            atoms.push({ x: 0.5, y: 1, z: 0.5, color: '#3b82f6' });
+            atoms.push({ x: 0, y: 0.5, z: 0.5, color: '#3b82f6' });
+            atoms.push({ x: 1, y: 0.5, z: 0.5, color: '#3b82f6' });
+            return atoms;
+        };
+
+        const getHCPAtoms = () => {
+            const atoms = [];
+            const radius = 0.5;
+            const h = Math.sqrt(2/3) * 2 * radius;
+            
+            for (let i = 0; i < 6; i++) {
+                const angle = (i * Math.PI) / 3;
+                atoms.push({ x: 0.5 + Math.cos(angle) * 0.5, y: 0, z: 0.5 + Math.sin(angle) * 0.5 });
+            }
+            atoms.push({ x: 0.5, y: 0, z: 0.5 });
+            
+            for (let i = 0; i < 3; i++) {
+                const angle = (i * 2 * Math.PI) / 3 + Math.PI / 6;
+                atoms.push({ x: 0.5 + Math.cos(angle) * 0.3, y: h/2, z: 0.5 + Math.sin(angle) * 0.3, color: '#10b981' });
+            }
+            
+            for (let i = 0; i < 6; i++) {
+                const angle = (i * Math.PI) / 3;
+                atoms.push({ x: 0.5 + Math.cos(angle) * 0.5, y: h, z: 0.5 + Math.sin(angle) * 0.5 });
+            }
+            atoms.push({ x: 0.5, y: h, z: 0.5 });
+            
+            return atoms;
+        };
+
+        // --- Icon Component (Simple wrapper for Lucide) ---
+        const Icon = ({ name, className }) => {
+            const iconRef = useRef(null);
+            useEffect(() => {
+                if (iconRef.current) {
+                    lucide.createIcons({
+                        attrs: { class: className },
+                        nameAttr: 'data-lucide',
+                        icons: { [name]: lucide.icons[name] }
+                    });
+                }
+            }, [name, className]);
+            return <i data-lucide={name} ref={iconRef} className={className}></i>;
+        };
+
+        // --- Main App Component ---
+        function App() {
+            const canvasRef = useRef(null);
+            const [lattice, setLattice] = useState(LatticeType.BCC);
+            const [atomRadius, setAtomRadius] = useState(0.2);
+            const [showDislocation, setShowDislocation] = useState(false);
+            const [dislocationStep, setDislocationStep] = useState(0);
+            const [rotation, setRotation] = useState({ x: -0.5, y: 0.5 });
+            const [isRotating, setIsRotating] = useState(true);
+            const [fea, setFea] = useState(0.68);
+
+            useEffect(() => {
+                if (lattice === LatticeType.BCC) setFea(0.68);
+                else if (lattice === LatticeType.FCC) setFea(0.74);
+                else if (lattice === LatticeType.HCP) setFea(0.74);
+            }, [lattice]);
+
+            const nAtoms = lattice === LatticeType.BCC ? 2 : 4;
+            const volumeAtom = (4/3) * Math.PI * Math.pow(atomRadius, 3);
+            const volumeCell = lattice === LatticeType.HCP ? (3 * Math.sqrt(3) / 2) * Math.pow(1, 2) * (Math.sqrt(2/3) * 2) : 1;
+            const calculatedFEA = (nAtoms * volumeAtom) / volumeCell;
+
+            const getFormula = () => {
+                if (lattice === LatticeType.BCC) return "a₀ = 4r / √3";
+                if (lattice === LatticeType.FCC) return "a₀ = 4r / √2";
+                if (lattice === LatticeType.HCP) return "a = 2r, c = 1.633a";
+                return "";
+            };
+
+            useEffect(() => {
+                let myP5;
+                const sketch = (p) => {
+                    let angleX = rotation.x;
+                    let angleY = rotation.y;
+
+                    p.setup = () => {
+                        const container = canvasRef.current;
+                        p.createCanvas(container.offsetWidth, container.offsetHeight, p.WEBGL);
+                        p.smooth();
+                    };
+
+                    p.draw = () => {
+                        p.background(250);
+                        p.orbitControl();
+                        if (isRotating) angleY += 0.005;
+                        p.rotateX(angleX);
+                        p.rotateY(angleY);
+
+                        p.noFill();
+                        p.stroke(220);
+                        if (!showDislocation) {
+                            if (lattice !== LatticeType.HCP) p.box(200);
+                            drawLattice(p);
+                        } else {
+                            drawDislocation(p);
+                        }
+                    };
+
+                    const drawLattice = (p) => {
+                        let atoms = [];
+                        if (lattice === LatticeType.BCC) atoms = getBCCAtoms();
+                        else if (lattice === LatticeType.FCC) atoms = getFCCAtoms();
+                        else if (lattice === LatticeType.HCP) atoms = getHCPAtoms();
+
+                        const scale = 200;
+                        const r = atomRadius * scale;
+
+                        atoms.forEach(atom => {
+                            p.push();
+                            p.translate((atom.x - 0.5) * scale, (atom.y - 0.5) * scale, (atom.z - 0.5) * scale);
+                            p.noStroke();
+                            if (atom.color) p.fill(atom.color);
+                            else p.fill(100, 120, 255, 220);
+                            p.sphere(r);
+                            p.pop();
+                        });
+                    };
+
+                    const drawDislocation = (p) => {
+                        const rows = 6, cols = 8, spacing = 40, r = 12;
+                        const shear = (dislocationStep / 100) * spacing;
+                        const slipPlaneRow = 3;
+
+                        for (let i = 0; i < rows; i++) {
+                            for (let j = 0; j < cols; j++) {
+                                p.push();
+                                let x = (j - cols/2) * spacing;
+                                let y = (i - rows/2) * spacing;
+                                if (i < slipPlaneRow) x += shear;
+                                if (i < slipPlaneRow && j === Math.floor(cols/2)) p.fill(255, 80, 80);
+                                else p.fill(100, 150, 255);
+                                p.translate(x, y, 0);
+                                p.noStroke();
+                                p.sphere(r);
+                                p.pop();
+                            }
+                        }
+                        p.stroke(255, 0, 0, 100);
+                        p.strokeWeight(2);
+                        p.line(-300, (slipPlaneRow - rows/2) * spacing - r - 5, 0, 300, (slipPlaneRow - rows/2) * spacing - r - 5, 0);
+                    };
+
+                    p.windowResized = () => {
+                        const container = canvasRef.current;
+                        if (container) p.resizeCanvas(container.offsetWidth, container.offsetHeight);
+                    };
+                };
+
+                myP5 = new p5(sketch, canvasRef.current);
+                return () => myP5.remove();
+            }, [lattice, atomRadius, showDislocation, dislocationStep, isRotating]);
+
+            return (
+                <div className="flex flex-col h-screen bg-slate-50 overflow-hidden">
+                    {/* Header */}
+                    <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between shadow-sm z-10">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-indigo-600 p-2 rounded-lg">
+                                <Icon name="Layers" className="text-white w-6 h-6" />
+                            </div>
+                            <div>
+                                <h1 className="text-xl font-bold tracking-tight">Simulador de Estructuras Cristalinas</h1>
+                                <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Tecnología de Materiales • Prof. Virtual</p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-4">
+                            <div className="hidden md:flex items-center gap-2 bg-indigo-50 px-4 py-2 rounded-xl border border-indigo-100">
+                                <Icon name="Activity" className="w-4 h-4 text-indigo-600" />
+                                <div className="flex flex-col">
+                                    <span className="text-[10px] text-indigo-400 font-bold uppercase leading-none mb-1">FEA Teórico</span>
+                                    <span className="text-sm font-bold text-indigo-700 leading-none">{(fea * 100).toFixed(1)}%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="flex-1 flex overflow-hidden relative">
+                        {/* Sidebar */}
+                        <aside className="w-80 bg-white border-r border-slate-200 p-6 flex flex-col gap-8 overflow-y-auto z-10">
+                            <section>
+                                <h2 className="text-sm font-bold text-slate-400 uppercase mb-4 flex items-center gap-2">
+                                    <Icon name="Settings" className="w-4 h-4" /> Configuración de Red
+                                </h2>
+                                <div className="grid grid-cols-1 gap-3">
+                                    {Object.keys(LatticeType).map((type) => (
+                                        <button
+                                            key={type}
+                                            onClick={() => { setLattice(LatticeType[type]); setShowDislocation(false); }}
+                                            className={`flex items-center justify-between px-4 py-3 rounded-xl border-2 transition-all ${
+                                                lattice === LatticeType[type] && !showDislocation
+                                                    ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                                                    : 'border-slate-100 hover:border-slate-300 text-slate-600'
+                                            }`}
+                                        >
+                                            <span className="font-bold">{type}</span>
+                                            <div className={`w-3 h-3 rounded-full ${lattice === LatticeType[type] ? 'bg-indigo-600' : 'bg-slate-200'}`} />
+                                        </button>
+                                    ))}
+                                    <button
+                                        onClick={() => setShowDislocation(true)}
+                                        className={`flex items-center justify-between px-4 py-3 rounded-xl border-2 transition-all mt-2 ${
+                                            showDislocation ? 'border-rose-600 bg-rose-50 text-rose-700' : 'border-slate-100 hover:border-slate-300 text-slate-600'
+                                        }`}
+                                    >
+                                        <div className="flex flex-col items-start">
+                                            <span className="font-bold">Dislocaciones</span>
+                                            <span className="text-[10px] opacity-70">Defectos lineales</span>
+                                        </div>
+                                        <Icon name="Activity" className={`w-4 h-4 ${showDislocation ? 'text-rose-600' : 'text-slate-400'}`} />
+                                    </button>
+                                </div>
+                            </section>
+
+                            <section>
+                                <h2 className="text-sm font-bold text-slate-400 uppercase mb-4">Variables Físicas</h2>
+                                <div className="space-y-6">
+                                    <div className="space-y-3">
+                                        <div className="flex justify-between">
+                                            <label className="text-sm font-semibold text-slate-700">Radio Atómico (r)</label>
+                                            <span className="text-sm font-mono text-indigo-600">{(atomRadius * 10).toFixed(2)} Å</span>
+                                        </div>
+                                        <input
+                                            type="range" min="0.1" max="0.5" step="0.01" value={atomRadius}
+                                            onChange={(e) => setAtomRadius(parseFloat(e.target.value))}
+                                            className="w-full appearance-none h-1 bg-slate-200 rounded-lg cursor-pointer"
+                                        />
+                                    </div>
+                                    <div className="space-y-3">
+                                        <div className="flex justify-between">
+                                            <label className="text-sm font-semibold text-slate-700">Esfuerzo Cortante (τ)</label>
+                                            <span className="text-sm font-mono text-rose-600">{dislocationStep} MPa</span>
+                                        </div>
+                                        <input
+                                            type="range" min="0" max="100" step="1" value={dislocationStep}
+                                            onChange={(e) => setDislocationStep(parseInt(e.target.value))}
+                                            className="w-full appearance-none h-1 bg-slate-200 rounded-lg cursor-pointer"
+                                        />
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section className="bg-slate-50 rounded-2xl p-5 border border-slate-200">
+                                <h3 className="text-xs font-bold text-slate-400 uppercase mb-4">Cálculos y Geometría</h3>
+                                <div className="space-y-4">
+                                    <div className="flex flex-col gap-1">
+                                        <span className="text-[10px] font-bold text-slate-500">Relación Geométrica</span>
+                                        <div className="bg-white px-3 py-2 rounded-lg border border-slate-200 text-center">
+                                            <span className="text-sm font-mono font-bold text-indigo-700">{getFormula()}</span>
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-col gap-1">
+                                        <span className="text-[10px] font-bold text-slate-500">FEA (Factor de Empaquetamiento)</span>
+                                        <div className="flex items-baseline gap-2">
+                                            <span className="text-lg font-bold text-indigo-600">{(calculatedFEA * 100).toFixed(2)}%</span>
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-col gap-1">
+                                        <span className="text-[10px] font-bold text-slate-500">Huecos (Espacio Vacío)</span>
+                                        <div className="flex items-baseline gap-2">
+                                            <span className="text-lg font-bold text-slate-400">{(100 - calculatedFEA * 100).toFixed(2)}%</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+                        </aside>
+
+                        {/* Canvas Area */}
+                        <div className="flex-1 relative bg-slate-50">
+                            <div ref={canvasRef} className="w-full h-full" />
+                            
+                            {/* Floating Controls */}
+                            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-white/80 backdrop-blur-md border border-slate-200 p-2 rounded-2xl shadow-lg">
+                                <button 
+                                    onClick={() => setIsRotating(!isRotating)}
+                                    className={`p-3 rounded-xl transition-all ${isRotating ? 'bg-indigo-600 text-white shadow-indigo-200' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                >
+                                    <Icon name={isRotating ? "Pause" : "Play"} className="w-5 h-5" />
+                                </button>
+                                <button 
+                                    onClick={() => { setRotation({ x: -0.5, y: 0.5 }); setIsRotating(false); }}
+                                    className="p-3 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-xl transition-all"
+                                >
+                                    <Icon name="RotateCcw" className="w-5 h-5" />
+                                </button>
+                            </div>
+
+                            {/* Info Overlay */}
+                            {!showDislocation && (
+                                <div className="absolute top-6 right-6">
+                                    <div className="bg-white/80 backdrop-blur-md p-4 rounded-2xl border border-slate-200 shadow-sm">
+                                        <h4 className="text-[10px] font-bold text-slate-400 uppercase mb-2">Propiedades de la Red</h4>
+                                        <div className="flex items-center gap-4">
+                                            <div className="flex flex-col">
+                                                <span className="text-xs text-slate-500">Átomos/Celda</span>
+                                                <span className="text-lg font-bold text-slate-800">{nAtoms}</span>
+                                            </div>
+                                            <div className="w-px h-8 bg-slate-200" />
+                                            <div className="flex flex-col">
+                                                <span className="text-xs text-slate-500">Coordinación</span>
+                                                <span className="text-lg font-bold text-slate-800">{lattice === LatticeType.BCC ? '8' : '12'}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {showDislocation && (
+                                <div className="absolute top-6 right-6 w-80 bg-white/95 backdrop-blur-md border border-rose-100 p-6 rounded-3xl shadow-2xl border-l-8 border-l-rose-500">
+                                    <h3 className="text-rose-700 text-lg font-bold flex items-center gap-2 mb-3">
+                                        <Icon name="Activity" className="w-5 h-5" /> Dislocación de Borde
+                                    </h3>
+                                    <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                                        <p>Las dislocaciones son defectos lineales que permiten que los metales sean <b>dúctiles</b>.</p>
+                                        <div className="bg-rose-50 p-3 rounded-xl text-[11px] border border-rose-100 space-y-2">
+                                            <p className="font-bold text-rose-800 uppercase text-[9px]">Proceso paso a paso:</p>
+                                            <ol className="list-decimal list-inside space-y-1">
+                                                <li>Se aplica un <b>esfuerzo cortante (τ)</b>.</li>
+                                                <li>Los enlaces atómicos se rompen y reforman.</li>
+                                                <li>El semiplano extra "salta" a la siguiente posición.</li>
+                                                <li>La dislocación sale a la superficie (deformación).</li>
+                                            </ol>
+                                        </div>
+                                        <div className="flex items-center gap-2 text-xs font-bold text-rose-600 pt-2">
+                                            <div className="w-2 h-2 rounded-full bg-rose-600 animate-pulse-soft" />
+                                            <span>Desliza τ para ver el proceso</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </main>
+
+                    <footer className="bg-slate-900 text-slate-400 px-6 py-2 flex items-center justify-between text-[10px] font-medium uppercase tracking-widest">
+                        <div className="flex gap-6">
+                            <span>Modo: Visualización 3D</span>
+                            <span>Motor: p5.js + WebGL</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+                            <span>Simulación en Tiempo Real</span>
+                        </div>
+                    </footer>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
